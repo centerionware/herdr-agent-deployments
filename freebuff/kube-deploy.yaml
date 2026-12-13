@@ -63,6 +63,7 @@ spec:
       NB_STATE_DIR="$netbird_state_dir" NB_WG_KERNEL_DISABLED=true netbird up --management-url https://netbird.centerionware.com --setup-key "$NB_SETUP_KEY" --hostname "${NB_HOSTNAME:-herdr-freebuff}" --disable-ipv6
       unset NB_SETUP_KEY
       install -d -o agent -g agent /home/agent/.local /workspace
+      if [[ -L /home/agent/workspace ]]; then ln -sfn /workspace /home/agent/workspace; elif [[ ! -e /home/agent/workspace ]]; then ln -s /workspace /home/agent/workspace; else echo 'herdr-bootstrap: /home/agent/workspace exists and is not a symlink; leaving it untouched' >&2; fi
       if [[ ! -x /home/agent/.local/bin/freebuff ]]; then cp -a /opt/agent-seed/.local/. /home/agent/.local/; fi
       chown -R agent:agent /home/agent/.local
       core_config_dir=/home/agent/.config/herdr-core
