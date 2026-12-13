@@ -1,0 +1,314 @@
+apiVersion: kube-deploy.centerionware.app/v1alpha1
+kind: App
+metadata:
+  name: herdr-freebuff
+  namespace: holyclaude
+spec:
+  build:
+    args: []
+    baseImage: quay.io/centos/centos:stream9
+    branch: main
+    buildCmd: 'true'
+    dockerfileMode: inline
+    dockerfile: |
+
+      FROM quay.io/centos/centos:stream9
+
+
+      ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
+
+
+      RUN dnf -v -y --setopt=timeout=30 --setopt=minrate=1000 --setopt=retries=3 install bubblewrap patch ca-certificates git gcc-c++ jq make python3 python3-pip sudo tmux sqlite openssh-server openssh-clients procps-ng iproute findutils tar gzip unzip zip which less vim-minimal shadow-utils zsh hostname && curl -fsSL https://rpm.nodesource.com/setup_24.x | bash - && dnf -v -y --setopt=timeout=30 --setopt=minrate=1000 --setopt=retries=3 module disable nodejs && dnf -v -y --setopt=timeout=30 --setopt=minrate=1000 --setopt=retries=3 install nodejs --allowerasing && curl -fsSL https://cli.github.com/packages/rpm/gh-cli.repo -o /etc/yum.repos.d/gh-cli.repo && dnf -v -y --setopt=timeout=30 --setopt=minrate=1000 --setopt=retries=3 install gh && STARSHIP_ARCH="$(uname -m)" && case "$STARSHIP_ARCH" in aarch64) STARSHIP_TARGET=aarch64-unknown-linux-musl ;; x86_64) STARSHIP_TARGET=x86_64-unknown-linux-musl ;; *) echo "unsupported Starship architecture: $STARSHIP_ARCH" >&2; exit 1 ;; esac && curl -fsSL "https://github.com/starship/starship/releases/download/v1.28.0/starship-${STARSHIP_TARGET}.tar.gz" | tar -xz -C /usr/local/bin starship && python3 -m venv /opt/supervisor && /opt/supervisor/bin/pip install --no-cache-dir supervisor==4.2.5 && dnf clean all && rm -rf /var/cache/dnf
+
+
+      RUN useradd --create-home --uid 1000 --shell /bin/zsh agent && printf '%s\n' 'agent ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/agent && chmod 0440 /etc/sudoers.d/agent && usermod -p '' agent && printf '%s\n' 'Port 22' 'PermitRootLogin no' 'PasswordAuthentication yes' 'PermitEmptyPasswords yes' 'PubkeyAuthentication no' 'HostKey /home/agent/.ssh/hostkeys/freebuff/ssh_host_ed25519_key' 'AllowUsers agent' 'SetEnv HC_SESSION=freebuff' > /etc/ssh/sshd_config.d/20-herdr.conf && mkdir -p /opt/agent-seed && chown agent:agent /opt/agent-seed
+
+
+      USER agent
+
+
+      ENV HOME=/opt/agent-seed NPM_CONFIG_PREFIX=/opt/agent-seed/.local PATH=/opt/agent-seed/.local/bin:/usr/local/bin:/usr/bin:/bin
+
+
+      RUN npm install --global --no-fund --no-audit freebuff
+
+
+      USER root
+
+
+      RUN curl -fsSL https://releases.herdr.dev/core/install.sh | HC_VERSION=0.1.23 HC_INSTALL_DIR=/usr/local/bin sh && curl -fsSL https://pkgs.netbird.io/install.sh | sh && mkdir -p /home/agent/.ssh && chown -R agent:agent /home/agent && chmod 0700 /home/agent/.ssh
+
+
+      RUN cat > /usr/local/bin/herdr-bootstrap <<'EOF'
+      #!/usr/bin/env bash
+      set -Eeuo pipefail
+      trap 'rc=$?; echo herdr-bootstrap: startup failed >&2; /opt/supervisor/bin/supervisorctl shutdown >/dev/null 2>&1 || true; exit "$rc"' ERR
+      echo herdr-bootstrap: reading NetBird setup key
+      NB_SETUP_KEY="$(cat /etc/netbird-setup/key)"
+      : "${NB_SETUP_KEY:?Secret netbird-key/key is missing}"
+      echo herdr-bootstrap: resolving in-cluster NetBird proxy
+      read -r proxy_ip _ < <(getent ahostsv4 netbird-proxy.netbird.svc.cluster.local)
+      test -n "$proxy_ip" || { echo herdr-bootstrap: failed to resolve netbird-proxy.netbird.svc.cluster.local >&2; exit 1; }
+      printf "%s netbird.centerionware.com\n" "$proxy_ip" >> /etc/hosts
+      netbird_state_dir=/home/agent/.local/share/netbird/freebuff
+      mkdir -p "$netbird_state_dir"
+      chmod 0700 "$netbird_state_dir"
+      echo herdr-bootstrap: waiting for supervised NetBird daemon
+      for _ in {1..60}; do
+        [[ -S /var/run/netbird.sock ]] && break
+        sleep 1
+      done
+      [[ -S /var/run/netbird.sock ]] || { echo herdr-bootstrap: NetBird daemon socket did not appear >&2; exit 1; }
+      echo herdr-bootstrap: configuring NetBird peer
+      NB_STATE_DIR="$netbird_state_dir" NB_WG_KERNEL_DISABLED=true netbird up --management-url https://netbird.centerionware.com --setup-key "$NB_SETUP_KEY" --hostname "${NB_HOSTNAME:-herdr-freebuff}" --disable-ipv6
+      unset NB_SETUP_KEY
+      install -d -o agent -g agent /home/agent/.local /home/agent/workspaces
+      if [[ ! -x /home/agent/.local/bin/freebuff ]]; then cp -a /opt/agent-seed/.local/. /home/agent/.local/; fi
+      chown -R agent:agent /home/agent/.local
+      core_config_dir=/home/agent/.config/herdr-core
+      core_config="$core_config_dir/config.toml"
+      install -d -o agent -g agent "$core_config_dir"
+      tmp_config="$(mktemp /run/herdr-core-config.XXXXXX)"
+      if [[ -f "$core_config" ]]; then
+        awk '
+          BEGIN { in_table = 0; print "shell = [\"/bin/zsh\"]" }
+          /^[[:space:]]*\[/ { in_table = 1 }
+          !in_table && /^[[:space:]]*shell[[:space:]]*=/ { next }
+          { print }
+        ' "$core_config" > "$tmp_config"
+      else
+        printf 'shell = ["/bin/zsh"]\n' > "$tmp_config"
+      fi
+      install -o agent -g agent -m 0644 "$tmp_config" "$core_config"
+      rm -f "$tmp_config"
+      herdr_config_dir=/home/agent/.config/herdr
+      herdr_config="$herdr_config_dir/config.toml"
+      install -d -o agent -g agent "$herdr_config_dir"
+      tmp_herdr_config="$(mktemp /run/herdr-app-config.XXXXXX)"
+      if [[ -f "$herdr_config" ]]; then
+        awk '
+          BEGIN { in_terminal = 0; has_terminal = 0; wrote_terminal = 0 }
+          /^\[/ {
+            if (in_terminal && !wrote_terminal) {
+              print "default_shell = \"/bin/zsh\""
+              print "new_cwd = \"/workspace\""
+              wrote_terminal = 1
+            }
+            in_terminal = ($0 == "[terminal]")
+            if (in_terminal) has_terminal = 1
+            print
+            next
+          }
+          in_terminal && /^[[:space:]]*new_cwd[[:space:]]*=/ { next }
+          in_terminal && /^[[:space:]]*default_shell[[:space:]]*=/ { next }
+          { print }
+          END {
+            if (in_terminal && !wrote_terminal) {
+              print "default_shell = \"/bin/zsh\""
+              print "new_cwd = \"/workspace\""
+            }
+            if (!has_terminal) print "\n[terminal]\ndefault_shell = \"/bin/zsh\"\nnew_cwd = \"/workspace\""
+          }
+        ' "$herdr_config" > "$tmp_herdr_config"
+      else
+        printf '[terminal]\ndefault_shell = "/bin/zsh"\nnew_cwd = "/workspace"\n' > "$tmp_herdr_config"
+      fi
+      install -o agent -g agent -m 0644 "$tmp_herdr_config" "$herdr_config"
+      rm -f "$tmp_herdr_config"
+      echo herdr-bootstrap: Freebuff is installed for agent; npm prefix is /home/agent/.local
+      hostkey_dir=/home/agent/.ssh/hostkeys/freebuff
+      mkdir -p "$hostkey_dir"
+      if [[ ! -s "$hostkey_dir/ssh_host_ed25519_key" ]]; then ssh-keygen -q -t ed25519 -N "" -f "$hostkey_dir/ssh_host_ed25519_key"; fi
+      chown -R root:root "$hostkey_dir"
+      chmod 0700 "$hostkey_dir"
+      chmod 0600 "$hostkey_dir/ssh_host_ed25519_key"
+      echo herdr-bootstrap: starting HerdR Core and SSH under Supervisor
+      /opt/supervisor/bin/supervisorctl start herdr-core
+      /opt/supervisor/bin/supervisorctl start sshd
+      echo herdr-bootstrap: preparing Freebuff terminal
+      su -s /bin/bash agent -c "HC_SESSION=freebuff /usr/local/bin/hc kill freebuff" >/dev/null 2>&1 || true
+      su -s /bin/bash agent -c "HC_SESSION=freebuff /usr/local/bin/hc rm freebuff" >/dev/null 2>&1 || true
+      if ! su -s /bin/bash agent -c "cd /home/agent/workspaces && SHELL=/bin/zsh HC_SESSION=freebuff /usr/local/bin/hc run --bg --name freebuff --cwd /home/agent/workspaces /home/agent/.local/bin/freebuff"; then
+        echo herdr-bootstrap: failed to start freebuff terminal >&2
+        /opt/supervisor/bin/supervisorctl shutdown >/dev/null 2>&1 || true
+        exit 1
+      fi
+      echo herdr-bootstrap: startup complete
+      EOF
+      RUN cat > /usr/local/bin/herdr-core-guard <<'EOF'
+      #!/usr/bin/env bash
+      set -Eeuo pipefail
+      su -s /bin/zsh agent -c 'cd /home/agent/workspaces && export HC_SESSION=freebuff SHELL=/bin/zsh && /usr/local/bin/hc server start'
+      exec su -s /bin/bash agent -c 'export HC_SESSION=freebuff SHELL=/bin/zsh; while /usr/local/bin/hc server status >/dev/null 2>&1; do sleep 5; done; exit 1'
+      EOF
+      RUN cat > /usr/local/bin/herdr-entrypoint <<'EOF'
+      #!/usr/bin/env bash
+      set -Eeuo pipefail
+      resolver=/etc/resolv.conf
+      tmp="$(mktemp /run/herdr-resolv.XXXXXX)"
+      awk '
+        BEGIN { has_options = 0 }
+        $1 == "options" {
+          has_options = 1
+          line = "options"
+          for (i = 2; i <= NF; i++) {
+            if ($i !~ /^ndots:/) line = line " " $i
+          }
+          print line " ndots:1"
+          next
+        }
+        { print }
+        END { if (!has_options) print "options ndots:1" }
+      ' "$resolver" > "$tmp"
+      cat "$tmp" > "$resolver"
+      rm -f "$tmp"
+      echo 'herdr-entrypoint: set resolver ndots:1 before starting NetBird'
+      exec /opt/supervisor/bin/supervisord -c /etc/supervisord.conf
+      EOF
+      RUN chmod 0755 /usr/local/bin/herdr-entrypoint /usr/local/bin/herdr-bootstrap /usr/local/bin/herdr-core-guard && install -d -m 0755 /var/run/netbird
+      RUN cat > /etc/supervisord.conf <<'EOF'
+      [unix_http_server]
+      file=/var/run/supervisor.sock
+      chmod=0700
+
+      [supervisord]
+      nodaemon=true
+      logfile=/dev/null
+      pidfile=/var/run/supervisord.pid
+      childlogdir=/var/run
+      logfile_maxbytes=0
+
+      [rpcinterface:supervisor]
+      supervisor.rpcinterface_factory=supervisor.rpcinterface:make_main_rpcinterface
+
+      [supervisorctl]
+      serverurl=unix:///var/run/supervisor.sock
+
+      [program:netbird]
+      command=/usr/bin/netbird service run --daemon-addr unix:///var/run/netbird.sock --log-file console
+      environment=NB_STATE_DIR=/home/agent/.local/share/netbird/freebuff,NB_WG_KERNEL_DISABLED=true
+      priority=10
+      autostart=true
+      autorestart=unexpected
+      startsecs=5
+      stopasgroup=true
+      killasgroup=true
+      stdout_logfile=/dev/fd/1
+      stdout_logfile_maxbytes=0
+      redirect_stderr=true
+
+      [program:bootstrap]
+      command=/usr/local/bin/herdr-bootstrap
+      priority=20
+      autostart=true
+      autorestart=false
+      startsecs=0
+      exitcodes=0
+      stdout_logfile=/dev/fd/1
+      stdout_logfile_maxbytes=0
+      redirect_stderr=true
+
+      [program:herdr-core]
+      command=/usr/local/bin/herdr-core-guard
+      priority=30
+      autostart=false
+      autorestart=unexpected
+      startsecs=1
+      stopasgroup=true
+      killasgroup=true
+      stdout_logfile=/dev/fd/1
+      stdout_logfile_maxbytes=0
+      redirect_stderr=true
+
+      [program:sshd]
+      command=/usr/sbin/sshd -D -e
+      priority=40
+      autostart=false
+      autorestart=unexpected
+      startsecs=1
+      stopasgroup=true
+      killasgroup=true
+      stdout_logfile=/dev/fd/1
+      stdout_logfile_maxbytes=0
+      redirect_stderr=true
+      EOF
+      ENTRYPOINT ["/usr/local/bin/herdr-entrypoint"]
+    installCmd: 'true'
+    noCache: false
+    output: ''
+    registry: registry.registry.svc.cluster.local:5000
+    resources:
+      cloneCpuLimit: 500m
+      cloneCpuRequest: 100m
+      cloneMemoryLimit: 512Mi
+      cloneMemoryRequest: 128Mi
+      cpuLimit: '2'
+      cpuRequest: 500m
+      memoryLimit: 4Gi
+      memoryRequest: 512Mi
+  env:
+    HC_SESSION: freebuff
+    HOME: /home/agent
+    NB_MANAGEMENT_URL: https://netbird.centerionware.com
+  repo: https://github.com/centerionware/talos-wifi-daemonset
+  run:
+    args: []
+    command: []
+    containerSecurityContext:
+      allowPrivilegeEscalation: true
+      capabilities:
+        add: [NET_ADMIN, SYS_ADMIN, SYS_RESOURCE]
+      privileged: false
+      runAsGroup: 0
+      runAsUser: 0
+      seccompProfile:
+        type: Unconfined
+    enableServiceLinks: true
+    healthCheck: {}
+    hostNetwork: false
+    port: 22
+    registry: localhost:31999
+    replicas: 1
+    resources:
+      cpuLimit: '0'
+      cpuRequest: 0m
+      memoryLimit: 6Gi
+      memoryRequest: 128Mi
+    volumes:
+      - mountPath: /home/agent
+        name: agent-home
+        pvc:
+          claimName: agentboard-home
+          size: 2Gi
+          storageClass: local-path
+      - mountPath: /home/agent/workspaces
+        name: workspace
+        pvc:
+          claimName: workspace
+          size: 2Gi
+          storageClass: local-path
+      - mountPath: /workspace
+        name: workspace-root
+        pvc:
+          claimName: workspace
+          size: 2Gi
+          storageClass: local-path
+      - mountPath: /holyclaude/user
+        name: holyclaude-user
+        pvc:
+          claimName: claude-data
+          size: 1Gi
+          storageClass: local-path
+      - mountPath: /etc/netbird-setup
+        name: netbird-setup-key
+        secret:
+          secretName: netbird-key
+          items:
+            - key: key
+              path: key
+      - name: netbird-tun
+        mountPath: /dev/net/tun
+        hostPath:
+          path: /dev/net/tun
+          type: CharDevice
+  updateInterval: 1m
