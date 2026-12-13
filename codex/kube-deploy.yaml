@@ -210,6 +210,7 @@ spec:
 
       [program:herdr-core]
       command=/usr/local/bin/herdr-core-guard
+      environment=SHELL=/bin/zsh
       priority=30
       autostart=false
       autorestart=unexpected
@@ -251,6 +252,7 @@ spec:
     HOME: /home/agent
     HERDR_CONFIG_PATH: /home/agent/.config/herdr/config.toml
     NB_MANAGEMENT_URL: https://netbird.centerionware.com
+    SHELL: /bin/zsh
   repo: https://github.com/centerionware/talos-wifi-daemonset
   run:
     args: []
