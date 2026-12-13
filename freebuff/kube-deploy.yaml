@@ -62,7 +62,7 @@ spec:
       echo herdr-bootstrap: configuring NetBird peer
       NB_STATE_DIR="$netbird_state_dir" NB_WG_KERNEL_DISABLED=true netbird up --management-url https://netbird.centerionware.com --setup-key "$NB_SETUP_KEY" --hostname "${NB_HOSTNAME:-herdr-freebuff}" --disable-ipv6
       unset NB_SETUP_KEY
-      install -d -o agent -g agent /home/agent/.local /workspace
+      install -d -o agent -g agent /home/agent/.local /home/agent/workspace
       if [[ ! -x /home/agent/.local/bin/freebuff ]]; then cp -a /opt/agent-seed/.local/. /home/agent/.local/; fi
       chown -R agent:agent /home/agent/.local
       core_config_dir=/home/agent/.config/herdr-core
@@ -91,7 +91,7 @@ spec:
           /^\[/ {
             if (in_terminal && !wrote_terminal) {
               print "default_shell = \"/bin/zsh\""
-              print "new_cwd = \"/workspace\""
+              print "new_cwd = \"/home/agent/workspace\""
               wrote_terminal = 1
             }
             in_terminal = ($0 == "[terminal]")
@@ -105,13 +105,13 @@ spec:
           END {
             if (in_terminal && !wrote_terminal) {
               print "default_shell = \"/bin/zsh\""
-              print "new_cwd = \"/workspace\""
+              print "new_cwd = \"/home/agent/workspace\""
             }
-            if (!has_terminal) print "\n[terminal]\ndefault_shell = \"/bin/zsh\"\nnew_cwd = \"/workspace\""
+            if (!has_terminal) print "\n[terminal]\ndefault_shell = \"/bin/zsh\"\nnew_cwd = \"/home/agent/workspace\""
           }
         ' "$herdr_config" > "$tmp_herdr_config"
       else
-        printf '[terminal]\ndefault_shell = "/bin/zsh"\nnew_cwd = "/workspace"\n' > "$tmp_herdr_config"
+        printf '[terminal]\ndefault_shell = "/bin/zsh"\nnew_cwd = "/home/agent/workspace"\n' > "$tmp_herdr_config"
       fi
       install -o agent -g agent -m 0644 "$tmp_herdr_config" "$herdr_config"
       rm -f "$tmp_herdr_config"
@@ -128,7 +128,7 @@ spec:
       echo herdr-bootstrap: preparing Freebuff terminal
       su -s /bin/bash agent -c "HC_SESSION=freebuff /usr/local/bin/hc kill freebuff" >/dev/null 2>&1 || true
       su -s /bin/bash agent -c "HC_SESSION=freebuff /usr/local/bin/hc rm freebuff" >/dev/null 2>&1 || true
-      if ! su -s /bin/bash agent -c "cd /workspace && SHELL=/bin/zsh HC_SESSION=freebuff /usr/local/bin/hc run --bg --name freebuff --cwd /workspace /home/agent/.local/bin/freebuff"; then
+      if ! su -s /bin/bash agent -c "cd /home/agent/workspace && SHELL=/bin/zsh HC_SESSION=freebuff /usr/local/bin/hc run --bg --name freebuff --cwd /home/agent/workspace /home/agent/.local/bin/freebuff"; then
         echo herdr-bootstrap: failed to start freebuff terminal >&2
         /opt/supervisor/bin/supervisorctl shutdown >/dev/null 2>&1 || true
         exit 1
@@ -138,7 +138,7 @@ spec:
       RUN cat > /usr/local/bin/herdr-core-guard <<'EOF'
       #!/usr/bin/env bash
       set -Eeuo pipefail
-      su -s /bin/zsh agent -c 'cd /workspace && export HC_SESSION=freebuff SHELL=/bin/zsh && /usr/local/bin/hc server start'
+      su -s /bin/zsh agent -c 'cd /home/agent/workspace && export HC_SESSION=freebuff SHELL=/bin/zsh && /usr/local/bin/hc server start'
       exec su -s /bin/bash agent -c 'export HC_SESSION=freebuff SHELL=/bin/zsh; while /usr/local/bin/hc server status >/dev/null 2>&1; do sleep 5; done; exit 1'
       EOF
       RUN cat > /usr/local/bin/herdr-entrypoint <<'EOF'
@@ -282,7 +282,7 @@ spec:
           claimName: agentboard-home
           size: 2Gi
           storageClass: local-path
-      - mountPath: /workspace
+      - mountPath: /home/agent/workspace
         name: workspace
         pvc:
           claimName: workspace
