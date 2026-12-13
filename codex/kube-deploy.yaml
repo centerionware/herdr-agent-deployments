@@ -62,7 +62,7 @@ spec:
       echo herdr-bootstrap: configuring NetBird peer
       NB_STATE_DIR="$netbird_state_dir" NB_WG_KERNEL_DISABLED=true netbird up --management-url https://netbird.centerionware.com --setup-key "$NB_SETUP_KEY" --hostname "${NB_HOSTNAME:-herdr-codex}"
       unset NB_SETUP_KEY
-      install -d -o agent -g agent /home/agent/.local /home/agent/workspaces
+      install -d -o agent -g agent /home/agent/.local /workspace
       if [[ ! -x /home/agent/.local/bin/codex ]]; then cp -a /opt/agent-seed/.local/. /home/agent/.local/; fi
       chown -R agent:agent /home/agent/.local
       core_config_dir=/home/agent/.config/herdr-core
@@ -128,7 +128,7 @@ spec:
       echo herdr-bootstrap: preparing Codex terminal
       su -s /bin/bash agent -c "HC_SESSION=codex /usr/local/bin/hc kill codex" >/dev/null 2>&1 || true
       su -s /bin/bash agent -c "HC_SESSION=codex /usr/local/bin/hc rm codex" >/dev/null 2>&1 || true
-      if ! su -s /bin/bash agent -c "cd /home/agent/workspaces && SHELL=/bin/zsh HC_SESSION=codex /usr/local/bin/hc run --bg --name codex --cwd /home/agent/workspaces /home/agent/.local/bin/codex --no-daemon"; then
+      if ! su -s /bin/bash agent -c "cd /workspace && SHELL=/bin/zsh HC_SESSION=codex /usr/local/bin/hc run --bg --name codex --cwd /workspace /home/agent/.local/bin/codex --no-daemon"; then
         echo herdr-bootstrap: failed to start codex terminal >&2
         /opt/supervisor/bin/supervisorctl shutdown >/dev/null 2>&1 || true
         exit 1
@@ -138,7 +138,7 @@ spec:
       RUN cat > /usr/local/bin/herdr-core-guard <<'EOF'
       #!/usr/bin/env bash
       set -Eeuo pipefail
-      su -s /bin/zsh agent -c 'cd /home/agent/workspaces && export HC_SESSION=codex SHELL=/bin/zsh && /usr/local/bin/hc server start'
+      su -s /bin/zsh agent -c 'cd /workspace && export HC_SESSION=codex SHELL=/bin/zsh && /usr/local/bin/hc server start'
       exec su -s /bin/bash agent -c 'export HC_SESSION=codex SHELL=/bin/zsh; while /usr/local/bin/hc server status >/dev/null 2>&1; do sleep 5; done; exit 1'
       EOF
       RUN cat > /usr/local/bin/herdr-entrypoint <<'EOF'
@@ -249,6 +249,7 @@ spec:
   env:
     HC_SESSION: codex
     HOME: /home/agent
+    HERDR_CONFIG_PATH: /home/agent/.config/herdr/config.toml
     NB_MANAGEMENT_URL: https://netbird.centerionware.com
   repo: https://github.com/centerionware/talos-wifi-daemonset
   run:
@@ -281,14 +282,8 @@ spec:
           claimName: agentboard-home
           size: 2Gi
           storageClass: local-path
-      - mountPath: /home/agent/workspaces
-        name: workspace
-        pvc:
-          claimName: workspace
-          size: 2Gi
-          storageClass: local-path
       - mountPath: /workspace
-        name: workspace-root
+        name: workspace
         pvc:
           claimName: workspace
           size: 2Gi

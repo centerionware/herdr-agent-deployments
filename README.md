@@ -8,7 +8,7 @@ Kubernetes deployment manifests and troubleshooting scripts for the Herdr agent 
 - `claude-code/kube-deploy.yaml` deploys the Claude Code container.
 - `freebuff/kube-deploy.yaml` deploys the Freebuff container.
 
-The manifests set `ndots:1` in `/etc/resolv.conf` before starting NetBird. They configure both Herdr and Herdr Core to use `/bin/zsh`, and set Herdr's default working directory for new spaces to `/workspace`. The workspace claim is mounted at both `/workspace` and `/home/agent/workspaces`.
+The manifests set `ndots:1` in `/etc/resolv.conf` before starting NetBird. They configure both Herdr and Herdr Core to use `/bin/zsh`, set Herdr's default working directory for new spaces to `/workspace`, and mount the workspace claim at `/workspace`.
 
 They expect the `kube-deploy.centerionware.app` CRD and the referenced Kubernetes secrets and storage claims to exist in the cluster.
 
